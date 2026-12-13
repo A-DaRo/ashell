@@ -286,6 +286,15 @@ fn write_response(stream: &mut UnixStream, response: &str) {
 
 /// Handle a single accepted client connection.
 fn handle_connection(mut stream: UnixStream) -> Option<IpcCommand> {
+    // A stream taken from tokio stays non-blocking: a client whose command
+    // arrives a moment after connecting would read as WouldBlock and get an
+    // error. Read it blocking, but never wait on a silent client for long.
+    if let Err(e) = stream
+        .set_nonblocking(false)
+        .and_then(|()| stream.set_read_timeout(Some(std::time::Duration::from_secs(1))))
+    {
+        log::debug!("IPC set blocking failed: {e}");
+    }
     match read_request(&stream) {
         Ok(cmd) => {
             write_response(&mut stream, "ok");
