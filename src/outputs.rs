@@ -123,6 +123,9 @@ pub struct Outputs {
     toast_width: u32,
     animations_enabled: bool,
     visibility: BarVisibility,
+    /// Outputs (canonical names) whose bar is hidden on its own, independent of
+    /// the global visibility toggle.
+    hidden_outputs: std::collections::HashSet<String>,
 }
 
 pub enum HasOutput<'a> {
@@ -177,6 +180,7 @@ impl Outputs {
             toast_width: 0,
             animations_enabled: false,
             visibility: BarVisibility::Shown,
+            hidden_outputs: std::collections::HashSet::new(),
         }
     }
 
@@ -348,7 +352,7 @@ impl Outputs {
                 position,
                 layer,
                 scale_factor,
-                self.visibility,
+                self.visibility_for(name),
             );
 
             // Replace an existing entry with the same canonical name
@@ -562,8 +566,11 @@ impl Outputs {
 
         // Handle layer changes - only recreate surfaces when layer actually changes
         let animations_enabled = self.animations_enabled;
-        let visibility = self.visibility;
-        for (_name, shell_info, output_id) in &mut self.entries {
+        let global = self.visibility;
+        let hidden_outputs = &self.hidden_outputs;
+        let visibility_of = |key: &OutputKey| Self::effective(global, hidden_outputs, &key.name);
+        for (key, shell_info, output_id) in &mut self.entries {
+            let visibility = visibility_of(key);
             if let Some(shell_info) = shell_info
                 && shell_info.layer != layer
             {
@@ -590,17 +597,19 @@ impl Outputs {
             }
         }
 
-        for shell_info in self.entries.iter_mut().filter_map(|(_, shell_info, _)| {
-            if let Some(shell_info) = shell_info
-                && (shell_info.position != position
-                    || shell_info.layout != layout
-                    || shell_info.scale_factor != scale_factor)
-            {
-                Some(shell_info)
-            } else {
-                None
-            }
-        }) {
+        for (visibility, shell_info) in
+            self.entries.iter_mut().filter_map(|(key, shell_info, _)| {
+                if let Some(shell_info) = shell_info
+                    && (shell_info.position != position
+                        || shell_info.layout != layout
+                        || shell_info.scale_factor != scale_factor)
+                {
+                    Some((visibility_of(key), shell_info))
+                } else {
+                    None
+                }
+            })
+        {
             debug!(
                 "Change position, layout or scale_factor for output: {:?}, new position {:?}, new layout {:?}, new scale_factor {:?}",
                 shell_info.id, position, layout, scale_factor
@@ -645,14 +654,65 @@ impl Outputs {
             BarVisibility::Shown => BarVisibility::Hidden,
             BarVisibility::Hidden => BarVisibility::Shown,
         };
-        let visibility = self.visibility;
+        self.apply_visibility()
+    }
+
+    fn effective(
+        global: BarVisibility,
+        hidden_outputs: &std::collections::HashSet<String>,
+        name: &str,
+    ) -> BarVisibility {
+        if global == BarVisibility::Hidden || hidden_outputs.contains(name) {
+            BarVisibility::Hidden
+        } else {
+            BarVisibility::Shown
+        }
+    }
+
+    /// Visibility of the bar on the output with this canonical name: hidden when
+    /// the bar is hidden globally or on that output.
+    fn visibility_for(&self, name: &str) -> BarVisibility {
+        Self::effective(self.visibility, &self.hidden_outputs, name)
+    }
+
+    /// Whether the bar drawn on this surface is shown (global and per-output state).
+    pub fn bar_is_shown_for_surface(&self, id: SurfaceId) -> bool {
+        match self.find_by_surface_id(id) {
+            Some((key, _, _)) => self.visibility_for(&key.name) == BarVisibility::Shown,
+            None => self.bar_is_shown(),
+        }
+    }
+
+    /// Whether the bar on the output with this canonical name is shown.
+    pub fn bar_is_shown_on(&self, name: &str) -> bool {
+        self.visibility_for(name) == BarVisibility::Shown
+    }
+
+    /// Hide (`Some(false)`), show (`Some(true)`) or toggle (`None`) the bar on one
+    /// output, by canonical name (as `niri msg outputs` reports it). Unknown names
+    /// are remembered, so an output connected later starts in that state.
+    pub fn set_output_visibility<Message: 'static>(
+        &mut self,
+        name: &str,
+        shown: Option<bool>,
+    ) -> Task<Message> {
+        let shown = shown.unwrap_or_else(|| self.hidden_outputs.contains(name));
+        if shown {
+            self.hidden_outputs.remove(name);
+        } else {
+            self.hidden_outputs.insert(name.to_string());
+        }
+        self.apply_visibility()
+    }
+
+    fn apply_visibility<Message: 'static>(&self) -> Task<Message> {
         Task::batch(
             self.entries
                 .iter()
-                .filter_map(|(_, shell_info, _)| {
+                .filter_map(|(key, shell_info, _)| {
                     shell_info
                         .as_ref()
-                        .map(|si| si.geometry(visibility).apply(si.id))
+                        .map(|si| si.geometry(self.visibility_for(&key.name)).apply(si.id))
                 })
                 .collect::<Vec<_>>(),
         )

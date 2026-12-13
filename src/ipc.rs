@@ -24,6 +24,12 @@ const MAX_REQUEST_LEN: u64 = 4096;
 pub enum IpcCommand {
     /// Toggle bar visibility
     ToggleVisibility,
+    /// Hide the bar on one output (canonical name, e.g. eDP-1)
+    HideOutput { name: String },
+    /// Show the bar on one output again
+    ShowOutput { name: String },
+    /// Toggle the bar on one output
+    ToggleOutput { name: String },
     VolumeUp {
         #[arg(long)]
         no_osd: bool,
@@ -69,7 +75,10 @@ pub enum IpcCommand {
 impl IpcCommand {
     pub fn no_osd(&self) -> bool {
         match self {
-            IpcCommand::ToggleVisibility => false,
+            IpcCommand::ToggleVisibility
+            | IpcCommand::HideOutput { .. }
+            | IpcCommand::ShowOutput { .. }
+            | IpcCommand::ToggleOutput { .. } => false,
             IpcCommand::VolumeUp { no_osd }
             | IpcCommand::VolumeDown { no_osd }
             | IpcCommand::VolumeToggleMute { no_osd }
@@ -89,6 +98,9 @@ const NO_OSD_SUFFIX: &str = "?no-osd";
 impl fmt::Display for IpcCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let base = match self {
+            IpcCommand::HideOutput { name } => return write!(f, "hide-output {name}"),
+            IpcCommand::ShowOutput { name } => return write!(f, "show-output {name}"),
+            IpcCommand::ToggleOutput { name } => return write!(f, "toggle-output {name}"),
             IpcCommand::ToggleVisibility => "toggle-visibility",
             IpcCommand::VolumeUp { .. } => "volume-up",
             IpcCommand::VolumeDown { .. } => "volume-down",
@@ -113,6 +125,18 @@ impl FromStr for IpcCommand {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> Result<Self> {
+        if let Some((cmd, name)) = s.split_once(' ') {
+            let name = name.trim().to_string();
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return Err(anyhow!("invalid output name in IPC command: {s:?}"));
+            }
+            return match cmd {
+                "hide-output" => Ok(IpcCommand::HideOutput { name }),
+                "show-output" => Ok(IpcCommand::ShowOutput { name }),
+                "toggle-output" => Ok(IpcCommand::ToggleOutput { name }),
+                _ => Err(anyhow!("unknown IPC command: {s:?}")),
+            };
+        }
         let (cmd, no_osd) = match s.strip_suffix(NO_OSD_SUFFIX) {
             Some(base) => (base, true),
             None => (s, false),

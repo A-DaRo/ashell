@@ -527,9 +527,12 @@ impl App {
                     IpcCommand::BrightnessDown { .. } => self.settings.brightness_adjust(false),
                     IpcCommand::ToggleAirplaneMode { .. } => self.settings.toggle_airplane(),
                     IpcCommand::ToggleIdleInhibitor { .. } => self.settings.toggle_idle_inhibitor(),
-                    IpcCommand::ToggleVisibility => {
+                    IpcCommand::ToggleVisibility
+                    | IpcCommand::HideOutput { .. }
+                    | IpcCommand::ShowOutput { .. }
+                    | IpcCommand::ToggleOutput { .. } => {
                         warn!(
-                            "IpcCommand::ToggleVisibility reached IpcOsdCommand handler; use Message::ToggleVisibility instead"
+                            "bar visibility command reached the IpcOsdCommand handler; use Message::ToggleVisibility or Message::SetOutputVisibility instead"
                         );
                         modules::settings::Action::None
                     }
@@ -562,6 +565,20 @@ impl App {
                 _ => Task::none(),
             },
             Message::None => Task::none(),
+            Message::SetOutputVisibility(name, shown) => {
+                let task = self.outputs.set_output_visibility(&name, shown);
+                if self.outputs.bar_is_shown_on(&name) {
+                    task
+                } else {
+                    // Same reason as for the global toggle: an open menu would stay
+                    // over the output whose bar is gone.
+                    Task::batch(vec![
+                        task,
+                        self.outputs
+                            .close_all_menus(self.general_config.enable_esc_key),
+                    ])
+                }
+            }
             Message::ToggleVisibility => {
                 let task = self.outputs.toggle_visibility();
 
@@ -584,7 +601,7 @@ impl App {
     pub fn view(&'_ self, id: SurfaceId) -> Element<'_, Message> {
         match self.outputs.has(id) {
             Some(HasOutput::Main) => {
-                if !self.outputs.bar_is_shown() {
+                if !self.outputs.bar_is_shown_for_surface(id) {
                     return Row::new().into();
                 }
 
@@ -766,6 +783,9 @@ impl App {
             self.settings.subscription().map(Message::Settings),
             crate::ipc::subscription().map(|cmd| match cmd {
                 IpcCommand::ToggleVisibility => Message::ToggleVisibility,
+                IpcCommand::HideOutput { name } => Message::SetOutputVisibility(name, Some(false)),
+                IpcCommand::ShowOutput { name } => Message::SetOutputVisibility(name, Some(true)),
+                IpcCommand::ToggleOutput { name } => Message::SetOutputVisibility(name, None),
                 other => Message::IpcOsdCommand(other),
             }),
         ])

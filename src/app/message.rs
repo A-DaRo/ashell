@@ -33,4 +33,6 @@ pub enum Message {
     ResumeFromSleep,
     None,
     ToggleVisibility,
+    /// Show (`Some(true)`), hide (`Some(false)`) or toggle (`None`) the bar on one output.
+    SetOutputVisibility(String, Option<bool>),
 }
