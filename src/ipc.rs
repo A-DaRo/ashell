@@ -30,6 +30,12 @@ pub enum IpcCommand {
     ShowOutput { name: String },
     /// Toggle the bar on one output
     ToggleOutput { name: String },
+    /// Turn Do Not Disturb on: notifications stay in the list, only critical ones pop up
+    DndOn,
+    /// Turn Do Not Disturb off
+    DndOff,
+    /// Toggle Do Not Disturb
+    DndToggle,
     VolumeUp {
         #[arg(long)]
         no_osd: bool,
@@ -78,7 +84,10 @@ impl IpcCommand {
             IpcCommand::ToggleVisibility
             | IpcCommand::HideOutput { .. }
             | IpcCommand::ShowOutput { .. }
-            | IpcCommand::ToggleOutput { .. } => false,
+            | IpcCommand::ToggleOutput { .. }
+            | IpcCommand::DndOn
+            | IpcCommand::DndOff
+            | IpcCommand::DndToggle => false,
             IpcCommand::VolumeUp { no_osd }
             | IpcCommand::VolumeDown { no_osd }
             | IpcCommand::VolumeToggleMute { no_osd }
@@ -102,6 +111,9 @@ impl fmt::Display for IpcCommand {
             IpcCommand::ShowOutput { name } => return write!(f, "show-output {name}"),
             IpcCommand::ToggleOutput { name } => return write!(f, "toggle-output {name}"),
             IpcCommand::ToggleVisibility => "toggle-visibility",
+            IpcCommand::DndOn => "dnd-on",
+            IpcCommand::DndOff => "dnd-off",
+            IpcCommand::DndToggle => "dnd-toggle",
             IpcCommand::VolumeUp { .. } => "volume-up",
             IpcCommand::VolumeDown { .. } => "volume-down",
             IpcCommand::VolumeToggleMute { .. } => "volume-toggle-mute",
@@ -143,6 +155,9 @@ impl FromStr for IpcCommand {
         };
         match cmd {
             "toggle-visibility" => Ok(IpcCommand::ToggleVisibility),
+            "dnd-on" => Ok(IpcCommand::DndOn),
+            "dnd-off" => Ok(IpcCommand::DndOff),
+            "dnd-toggle" => Ok(IpcCommand::DndToggle),
             "volume-up" => Ok(IpcCommand::VolumeUp { no_osd }),
             "volume-down" => Ok(IpcCommand::VolumeDown { no_osd }),
             "volume-toggle-mute" => Ok(IpcCommand::VolumeToggleMute { no_osd }),

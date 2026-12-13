@@ -150,6 +150,9 @@ pub struct Notifications {
     dismiss_phases: HashMap<u32, DismissPhase>,
     toast_timers: HashMap<u32, Instant>,
     animations_enabled: bool,
+    /// Do Not Disturb: notifications are kept in the list but shown as toasts
+    /// only when critical.
+    do_not_disturb: bool,
 }
 
 impl Notifications {
@@ -165,11 +168,24 @@ impl Notifications {
             dismiss_phases: HashMap::new(),
             toast_timers: HashMap::new(),
             animations_enabled,
+            do_not_disturb: false,
         }
     }
 
     pub fn set_animations_enabled(&mut self, enabled: bool) {
         self.animations_enabled = enabled;
+    }
+
+    /// Turns Do Not Disturb on (`Some(true)`), off (`Some(false)`) or toggles it
+    /// (`None`). Turning it on also removes the toasts on screen.
+    pub fn set_do_not_disturb(&mut self, on: Option<bool>) -> Action {
+        self.do_not_disturb = on.unwrap_or(!self.do_not_disturb);
+        if self.do_not_disturb {
+            let had_toasts = self.clear_toasts();
+            self.hide_toasts_if_empty(had_toasts)
+        } else {
+            Action::None
+        }
     }
 
     fn is_blocklisted(&self, app_name: &str) -> bool {
@@ -243,6 +259,12 @@ impl Notifications {
 
     fn toast_action_for_update_event(&mut self, update_event: &NotificationEvent) -> Action {
         if !self.config.toast {
+            return Action::None;
+        }
+        if self.do_not_disturb
+            && let NotificationEvent::Received(notification) = update_event
+            && notification.urgency != Urgency::Critical
+        {
             return Action::None;
         }
 
@@ -651,7 +673,9 @@ impl Notifications {
     }
 
     pub fn view(&'_ self) -> Element<'_, Message> {
-        if !self.notifications.is_empty() {
+        if self.do_not_disturb {
+            icon(StaticIcon::BellOff).into()
+        } else if !self.notifications.is_empty() {
             icon(StaticIcon::BellBadge).into()
         } else {
             icon(StaticIcon::Bell).into()

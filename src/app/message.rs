@@ -35,4 +35,6 @@ pub enum Message {
     ToggleVisibility,
     /// Show (`Some(true)`), hide (`Some(false)`) or toggle (`None`) the bar on one output.
     SetOutputVisibility(String, Option<bool>),
+    /// Do Not Disturb on (`Some(true)`), off (`Some(false)`) or toggled (`None`).
+    SetDoNotDisturb(Option<bool>),
 }

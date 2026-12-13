@@ -84,6 +84,9 @@ pub fn osd_info_for(app: &App, cmd: &IpcCommand) -> Option<(OsdKind, f32, f32, b
         IpcCommand::ToggleVisibility
         | IpcCommand::HideOutput { .. }
         | IpcCommand::ShowOutput { .. }
-        | IpcCommand::ToggleOutput { .. } => None,
+        | IpcCommand::ToggleOutput { .. }
+        | IpcCommand::DndOn
+        | IpcCommand::DndOff
+        | IpcCommand::DndToggle => None,
     }
 }

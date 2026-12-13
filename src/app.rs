@@ -235,6 +235,36 @@ impl App {
         use_theme(|t| t.scale_factor) as f32
     }
 
+    /// Applies what the notifications module asks for (tasks, toast layer).
+    fn apply_notifications_action(
+        &mut self,
+        action: modules::notifications::Action,
+    ) -> Task<Message> {
+        match action {
+            modules::notifications::Action::None => Task::none(),
+            modules::notifications::Action::Task(task) => task.map(Message::Notifications),
+            modules::notifications::Action::Show(task) => {
+                let position = self.notifications.toast_position();
+                // Double width gives the card a runway to fully exit on slide-out.
+                let card_width = crate::components::MenuSize::Medium.size() as u32;
+                let width = card_width * 2;
+                Task::batch(vec![
+                    task.map(Message::Notifications),
+                    self.outputs.show_toast_layer(width, position),
+                ])
+            }
+            modules::notifications::Action::Hide(task) => Task::batch(vec![
+                task.map(Message::Notifications),
+                self.outputs.hide_toast_layer(),
+            ]),
+            modules::notifications::Action::UpdateToastInputRegion(content_size) => {
+                let position = self.notifications.toast_position();
+                self.outputs
+                    .update_toast_input_region(content_size, position)
+            }
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ConfigChanged(config) => {
@@ -487,29 +517,14 @@ impl App {
                     scale_factor,
                 )
             }
-            Message::Notifications(message) => match self.notifications.update(message) {
-                modules::notifications::Action::None => Task::none(),
-                modules::notifications::Action::Task(task) => task.map(Message::Notifications),
-                modules::notifications::Action::Show(task) => {
-                    let position = self.notifications.toast_position();
-                    // Double width gives the card a runway to fully exit on slide-out.
-                    let card_width = crate::components::MenuSize::Medium.size() as u32;
-                    let width = card_width * 2;
-                    Task::batch(vec![
-                        task.map(Message::Notifications),
-                        self.outputs.show_toast_layer(width, position),
-                    ])
-                }
-                modules::notifications::Action::Hide(task) => Task::batch(vec![
-                    task.map(Message::Notifications),
-                    self.outputs.hide_toast_layer(),
-                ]),
-                modules::notifications::Action::UpdateToastInputRegion(content_size) => {
-                    let position = self.notifications.toast_position();
-                    self.outputs
-                        .update_toast_input_region(content_size, position)
-                }
-            },
+            Message::Notifications(message) => {
+                let action = self.notifications.update(message);
+                self.apply_notifications_action(action)
+            }
+            Message::SetDoNotDisturb(on) => {
+                let action = self.notifications.set_do_not_disturb(on);
+                self.apply_notifications_action(action)
+            }
             Message::IpcOsdCommand(cmd) => {
                 let mut tasks = vec![];
 
@@ -530,7 +545,10 @@ impl App {
                     IpcCommand::ToggleVisibility
                     | IpcCommand::HideOutput { .. }
                     | IpcCommand::ShowOutput { .. }
-                    | IpcCommand::ToggleOutput { .. } => {
+                    | IpcCommand::ToggleOutput { .. }
+                    | IpcCommand::DndOn
+                    | IpcCommand::DndOff
+                    | IpcCommand::DndToggle => {
                         warn!(
                             "bar visibility command reached the IpcOsdCommand handler; use Message::ToggleVisibility or Message::SetOutputVisibility instead"
                         );
@@ -786,6 +804,9 @@ impl App {
                 IpcCommand::HideOutput { name } => Message::SetOutputVisibility(name, Some(false)),
                 IpcCommand::ShowOutput { name } => Message::SetOutputVisibility(name, Some(true)),
                 IpcCommand::ToggleOutput { name } => Message::SetOutputVisibility(name, None),
+                IpcCommand::DndOn => Message::SetDoNotDisturb(Some(true)),
+                IpcCommand::DndOff => Message::SetDoNotDisturb(Some(false)),
+                IpcCommand::DndToggle => Message::SetDoNotDisturb(None),
                 other => Message::IpcOsdCommand(other),
             }),
         ])
