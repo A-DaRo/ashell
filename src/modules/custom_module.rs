@@ -1,14 +1,14 @@
 use crate::{
     components::icons::{DynamicIcon, StaticIcon, icon},
-    config::CustomModuleDef,
-    theme::use_theme,
+    config::{CustomModuleDef, RegexCfg},
+    theme::{card_style, surface_border, use_theme},
     utils::launcher::execute_command,
 };
 use iced::widget::canvas;
 use iced::{
-    Element, Length, Subscription, Theme,
+    Color, Element, Length, Subscription, Theme,
     stream::channel,
-    widget::{Space, Stack, row, text},
+    widget::{Column, Space, Stack, Text, row, text, tooltip},
 };
 use iced::{
     mouse::Cursor,
@@ -19,7 +19,7 @@ use iced::{
 };
 use log::{error, info, warn};
 use serde::Deserialize;
-use std::process::Stdio;
+use std::{collections::HashMap, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -29,12 +29,100 @@ use tokio::{
 pub struct Custom {
     pub config: CustomModuleDef,
     data: CustomListenData,
+    /// `config.colors` parsed once at construction; invalid entries were dropped with a warning
+    colors: Vec<(RegexCfg, Color)>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct CustomListenData {
     pub alt: String,
     pub text: Option<String>,
+    /// text shown in a tooltip on hover; `\n` starts a new line
+    #[serde(default)]
+    pub tooltip: Option<String>,
+    /// colour (`#rrggbb`) overriding the configured `colors` entries
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// Parses a strict `#rrggbb` colour. Anything else yields `None`.
+pub fn parse_hex_color(raw: &str) -> Option<Color> {
+    let hex = raw.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some(Color::from_rgb8(channel(0)?, channel(2)?, channel(4)?))
+}
+
+/// Parses the `colors` map once, keeping only valid entries.
+fn parse_config_colors(colors: Option<&HashMap<RegexCfg, String>>) -> Vec<(RegexCfg, Color)> {
+    colors
+        .into_iter()
+        .flatten()
+        .filter_map(|(re, raw)| match parse_hex_color(raw) {
+            Some(color) => Some((re.clone(), color)),
+            None => {
+                warn!(
+                    "custom module: ignoring colour {raw:?} for /{}/, expected #rrggbb",
+                    re.as_str()
+                );
+                None
+            }
+        })
+        .collect()
+}
+
+/// Colour precedence: the feed's `color` (if valid), else the first `colors`
+/// entry whose regex matches `alt`, else `None` (the theme default).
+pub fn resolve_color(
+    feed_color: Option<&str>,
+    colors: &[(RegexCfg, Color)],
+    alt: &str,
+) -> Option<Color> {
+    feed_color.and_then(parse_hex_color).or_else(|| {
+        colors
+            .iter()
+            .find(|(re, _)| re.is_match(alt))
+            .map(|(_, c)| *c)
+    })
+}
+
+/// Drops a feed colour that is not `#rrggbb`, logging why.
+fn checked_feed_color(raw: Option<String>) -> Option<String> {
+    raw.filter(|value| {
+        let valid = parse_hex_color(value).is_some();
+        if !valid {
+            warn!("custom module: ignoring feed colour {value:?}, expected #rrggbb");
+        }
+        valid
+    })
+}
+
+fn tint<'a>(element: Text<'a>, color: Option<Color>) -> Text<'a> {
+    match color {
+        Some(color) => element.color(color),
+        None => element,
+    }
+}
+
+/// Tooltip card styled like the menu cards: one text line per `\n`-separated line.
+fn tooltip_bubble<'a>(tip: &str) -> Element<'a, Message> {
+    let (space, radius) = use_theme(|theme| (theme.space, theme.radius));
+    let lines = tip
+        .lines()
+        .map(|line| text(line.to_string()).into())
+        .collect::<Vec<Element<'a, Message>>>();
+
+    container(Column::with_children(lines).spacing(space.xxs))
+        .padding([space.xs, space.sm])
+        .style(move |theme: &Theme| {
+            let mut style = card_style(radius.md)(theme);
+            style.border = surface_border(theme, radius.md);
+            style.text_color = Some(theme.palette().text);
+            style
+        })
+        .into()
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +165,7 @@ impl<Message> Program<Message> for AlertIndicator {
 impl Custom {
     pub fn new(config: CustomModuleDef) -> Self {
         Self {
+            colors: parse_config_colors(config.colors.as_ref()),
             config,
             data: CustomListenData::default(),
         }
@@ -93,7 +182,11 @@ impl Custom {
             .map(|prev| prev.data)
             .unwrap_or_default();
 
-        Self { config, data }
+        Self {
+            colors: parse_config_colors(config.colors.as_ref()),
+            config,
+            data,
+        }
     }
 
     pub fn module_type(&self) -> crate::config::CustomModuleType {
@@ -132,14 +225,29 @@ impl Custom {
                     execute_command(cmd);
                 }
             }
-            Message::Update(data) => {
+            Message::Update(mut data) => {
+                data.color = checked_feed_color(data.color.take());
                 self.data = data;
             }
         }
     }
 
     pub fn view(&'_ self) -> Element<'_, Message> {
+        let content = self.content();
+        match self
+            .data
+            .tooltip
+            .as_deref()
+            .filter(|tip| !tip.trim().is_empty())
+        {
+            Some(tip) => tooltip(content, tooltip_bubble(tip), tooltip::Position::Bottom).into(),
+            None => content,
+        }
+    }
+
+    fn content(&'_ self) -> Element<'_, Message> {
         let space = use_theme(|theme| theme.space);
+        let color = resolve_color(self.data.color.as_deref(), &self.colors, &self.data.alt);
         match self.config.r#type {
             crate::config::CustomModuleType::Text => self
                 .data
@@ -147,7 +255,7 @@ impl Custom {
                 .as_ref()
                 .and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()).into())
+                        Some(tint(text(text_content.clone()), color).into())
                     } else {
                         None
                     }
@@ -167,6 +275,8 @@ impl Custom {
                         }
                     }
                 }
+
+                let icon_element = tint(icon_element, color);
 
                 // Wrap the icon in a container to apply padding
                 let padded_icon_container = container(icon_element).padding([0, 1]);
@@ -199,7 +309,7 @@ impl Custom {
 
                 let maybe_text_element = self.data.text.as_ref().and_then(|text_content| {
                     if !text_content.is_empty() {
-                        Some(text(text_content.clone()))
+                        Some(tint(text(text_content.clone()), color))
                     } else {
                         None
                     }
@@ -285,5 +395,124 @@ impl Custom {
         } else {
             Subscription::none()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regex::Regex;
+
+    fn regex(pattern: &str) -> RegexCfg {
+        RegexCfg(Regex::new(pattern).expect("valid test regex"))
+    }
+
+    fn rgb(r: u8, g: u8, b: u8) -> Color {
+        Color::from_rgb8(r, g, b)
+    }
+
+    #[test]
+    fn hex_colour_accepts_only_six_digit_hash_form() {
+        assert_eq!(parse_hex_color("#ff8000"), Some(rgb(255, 128, 0)));
+        assert_eq!(parse_hex_color("#FFFFFF"), Some(rgb(255, 255, 255)));
+        assert_eq!(parse_hex_color("ff8000"), None);
+        assert_eq!(parse_hex_color("#fff"), None);
+        assert_eq!(parse_hex_color("#ff80000"), None);
+        assert_eq!(parse_hex_color("#gg8000"), None);
+        assert_eq!(parse_hex_color(""), None);
+    }
+
+    #[test]
+    fn feed_colour_beats_matching_config_colour() {
+        let colors = parse_config_colors(Some(&HashMap::from([(
+            regex("critical"),
+            "#000001".to_string(),
+        )])));
+        let resolved = resolve_color(Some("#00ff00"), &colors, "critical");
+        assert_eq!(resolved, Some(rgb(0, 255, 0)));
+    }
+
+    #[test]
+    fn config_colour_used_when_feed_has_none() {
+        let colors = parse_config_colors(Some(&HashMap::from([(
+            regex("^dnd"),
+            "#112233".to_string(),
+        )])));
+        assert_eq!(
+            resolve_color(None, &colors, "dnd-on"),
+            Some(rgb(0x11, 0x22, 0x33))
+        );
+    }
+
+    #[test]
+    fn no_match_and_no_feed_colour_falls_back_to_theme() {
+        let colors = parse_config_colors(Some(&HashMap::from([(
+            regex("^dnd"),
+            "#112233".to_string(),
+        )])));
+        assert_eq!(resolve_color(None, &colors, "notification"), None);
+        assert_eq!(resolve_color(None, &[], "anything"), None);
+    }
+
+    #[test]
+    fn invalid_feed_colour_falls_through_to_config() {
+        let colors =
+            parse_config_colors(Some(&HashMap::from([(regex("."), "#010203".to_string())])));
+        assert_eq!(resolve_color(Some("red"), &colors, "x"), Some(rgb(1, 2, 3)));
+        assert_eq!(resolve_color(Some("red"), &[], "x"), None);
+    }
+
+    #[test]
+    fn invalid_config_colour_is_dropped_at_parse_time() {
+        let colors = parse_config_colors(Some(&HashMap::from([
+            (regex("bad"), "not-a-colour".to_string()),
+            (regex("good"), "#abcdef".to_string()),
+        ])));
+        assert_eq!(colors.len(), 1);
+        assert_eq!(resolve_color(None, &colors, "bad"), None);
+        assert_eq!(
+            resolve_color(None, &colors, "good"),
+            Some(rgb(0xab, 0xcd, 0xef))
+        );
+    }
+
+    #[test]
+    fn old_feed_line_without_tooltip_or_color_still_parses() {
+        let data: CustomListenData =
+            serde_json::from_str(r#"{"text": "3", "alt": "notification"}"#).unwrap();
+        assert_eq!(data.alt, "notification");
+        assert_eq!(data.text.as_deref(), Some("3"));
+        assert!(data.tooltip.is_none());
+        assert!(data.color.is_none());
+    }
+
+    #[test]
+    fn feed_line_with_tooltip_and_color_parses() {
+        let data: CustomListenData = serde_json::from_str(
+            r##"{"text": "3", "alt": "critical", "tooltip": "Line one\nLine two", "color": "#ff0000"}"##,
+        )
+        .unwrap();
+        assert_eq!(data.tooltip.as_deref(), Some("Line one\nLine two"));
+        assert_eq!(data.color.as_deref(), Some("#ff0000"));
+    }
+
+    #[test]
+    fn feed_line_tooltip_without_text_parses() {
+        let data: CustomListenData =
+            serde_json::from_str(r#"{"alt": "", "tooltip": "hello"}"#).unwrap();
+        assert!(data.text.is_none());
+        assert_eq!(data.tooltip.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn update_drops_invalid_feed_colour() {
+        let mut module =
+            Custom::new(toml::from_str(r#"name = "probe""#).expect("minimal module config"));
+        module.update(Message::Update(CustomListenData {
+            alt: "x".into(),
+            color: Some("nope".into()),
+            ..Default::default()
+        }));
+        assert!(module.data().color.is_none());
     }
 }

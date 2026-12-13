@@ -39,7 +39,12 @@ To define a custom module, use the following fields:
 - `on_scroll_down` _(optional)_: Command to execute when scrolling down over the module (`Button` only).
 - `listen_cmd` _(optional)_: Command to run in the background to update the module's display. Empty or whitespace-only values are treated as unset.
 - `icons` _(optional)_: Regex-to-icon mapping matched against `alt` from the `listen_cmd` output (`Button` only). The first matching regex wins; since the mappings are stored as a map, the evaluation order is not guaranteed. Prefer mutually exclusive regexes or keep patterns precise to avoid ambiguous matches.
+- `colors` _(optional)_: Regex-to-colour mapping matched against `alt`, like `icons`. Values are `#rrggbb` hex colours applied to the icon and text (`Button` and `Text`). The first matching regex wins, and the evaluation order is not guaranteed. Invalid colours are ignored with a warning in the log.
 - `alert` _(optional)_: Regex matched against `alt` to trigger a red alert dot on the icon (`Button` only).
+
+The colour of the module is chosen in this order: the `color` field of the
+`listen_cmd` output, then the first matching `colors` entry, then the theme's
+default text colour.
 
 :::note
 A `Text` module has no interactions at all: `command`, `on_right_click`,
@@ -79,9 +84,22 @@ using `text` and `alt` fields.
 :::warning
 `alt` is **required**. A payload without it fails to parse, the error is logged
 and the update is dropped, so emit `"alt": ""` even when you have nothing to
-match on. `text` is optional; only `text` and `alt` are read, any other Waybar
-field (`tooltip`, `class`, `percentage`) is ignored.
+match on. `text` is optional. Of the Waybar fields, only `text`, `alt`, `tooltip`
+and `color` are read; others (`class`, `percentage`) are ignored.
 :::
+
+### Tooltip and colour in the output
+
+Two optional fields in each JSON line adjust the module on the fly:
+
+- `tooltip`: text shown when hovering the module. Use `\n` for several lines.
+- `color`: a `#rrggbb` colour for this update. It overrides the `colors` config.
+
+```json
+{"text": "3", "alt": "critical", "tooltip": "3 urgent\nOpen the inbox", "color": "#ff5555"}
+```
+
+Invalid colours are ignored with a log warning.
 
 :::tip JSON Output
 
@@ -268,6 +286,23 @@ command = "walker"
 name = "Clipboard"
 icon = "📋"
 command = "cliphist-rofi-img | wl-copy"
+```
+
+### Colours and Tooltip
+
+Colour the module by `alt` and show a tooltip from the `listen_cmd` output:
+
+```toml
+[[CustomModule]]
+name = "Mail"
+icon = "󰇮"
+listen_cmd = "mail-watcher"
+colors.'unread.*' = "#ff5555"
+colors.'idle' = "#888888"
+```
+
+```json
+{"text": "2", "alt": "unread", "tooltip": "2 unread\nLast: Build failed"}
 ```
 
 ## Migration from Deprecated Modules

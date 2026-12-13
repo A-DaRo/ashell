@@ -1618,6 +1618,8 @@ pub struct CustomModuleDef {
     pub listen_cmd: Option<String>,
     /// map of regex -> icon
     pub icons: Option<HashMap<RegexCfg, String>>,
+    /// map of regex -> colour (`#rrggbb`), matched against `alt` like `icons`
+    pub colors: Option<HashMap<RegexCfg, String>>,
     /// regex to show alert
     pub alert: Option<RegexCfg>,
     /// Display type: Button (clickable) or Text (display only)

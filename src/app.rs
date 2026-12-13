@@ -870,6 +870,7 @@ mod tests {
             CustomMessage::Update(CustomListenData {
                 alt: "critical".to_string(),
                 text: Some("3 urgent".to_string()),
+                ..Default::default()
             }),
         ));
 
@@ -894,6 +895,7 @@ mod tests {
             CustomMessage::Update(CustomListenData {
                 alt: "critical".to_string(),
                 text: Some("stale".to_string()),
+                ..Default::default()
             }),
         ));
 

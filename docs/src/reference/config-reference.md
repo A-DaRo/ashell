@@ -250,11 +250,14 @@ Custom module fields:
 | `on_scroll_down` | String | No | Command on scroll down |
 | `listen_cmd` | String | No | Command that outputs JSON lines for dynamic updates |
 | `icons` | Map | No | Regex → icon mapping for dynamic icons |
+| `colors` | Map | No | Regex → `#rrggbb` colour mapping for the icon and text, matched against `alt` |
 | `alert` | String (regex) | No | Regex to show alert indicator |
 
-The `listen_cmd` output must be JSON lines with `text` and `alt` fields:
+The `listen_cmd` output must be JSON lines with `text` and `alt` fields. Optional
+`tooltip` (shown on hover, `\n` for several lines) and `color` (`#rrggbb`, overrides `colors`)
+fields are also read:
 ```json
-{"text": "50%", "alt": "volume"}
+{"text": "50%", "alt": "volume", "tooltip": "Sink: speakers\nMuted: no", "color": "#50fa7b"}
 ```
 
 Reference a custom module in the layout as `"Custom:name"`:
